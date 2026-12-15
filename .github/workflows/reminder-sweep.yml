@@ -1,8 +1,7 @@
 name: reminder-sweep
-# touch: re-register the cron schedule (10 Dec 2026)
+# Manual emergency/test runner only. Scheduled production execution is owned
+# by the Cloudflare Cron Worker in NahaLabs/nahalabs-bookings.
 on:
-  schedule:
-    - cron: "*/5 * * * *"
   workflow_dispatch:
 concurrency:
   group: reminder-sweep
@@ -12,13 +11,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Call the NahaLabs Bookings reminder sweep
+      - name: Call the production reminder and outbox endpoints
         env:
-          SWEEP_URL: https://nahalabs-bookings-preview.pages.dev/api/cron/reminders
-          REMINDER_KEY: ${{ secrets.REMINDER_KEY }}
+          BASE_URL: https://bookings.nahalabs.co.za
+          CRON_SECRET: ${{ secrets.REMINDER_CRON_KEY }}
         run: |
-          echo "run started (UTC): $(date -u +%FT%TZ)"
-          code=$(curl -s -o /tmp/out.json -w '%{http_code}' -X POST "$SWEEP_URL" -H "x-reminder-key: $REMINDER_KEY")
-          echo "sweep response: $(cat /tmp/out.json)"
-          echo "sweep http: $code"
-          test "$code" = "200"
+          set -euo pipefail
+          test -n "$CRON_SECRET"
+          for endpoint in reminders outbox; do
+            code=$(curl --silent --show-error --fail-with-body -o "/tmp/${endpoint}.json" -w '%{http_code}' \
+              -X POST "$BASE_URL/api/cron/$endpoint" \
+              -H "Authorization: Bearer $CRON_SECRET")
+            echo "$endpoint response: $(cat "/tmp/${endpoint}.json")"
+            echo "$endpoint http: $code"
+            test "$code" = "200"
+          done
